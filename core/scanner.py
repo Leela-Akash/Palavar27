@@ -4,6 +4,7 @@ from typing import List, Dict, Optional
 from cloud.aws_scanner import AWSScanner
 from cloud.azure_scanner import AzureScanner
 from cloud.gcp_scanner import GCPScanner
+from cloud.asset_inventory import AssetInventory
 from core.attack_engine import AttackEngine
 from core.risk_engine import RiskEngine
 from remediation.remediation_engine import RemediationEngine
@@ -36,6 +37,10 @@ def run_cloud_scan(credentials: Dict[str, Dict[str, str]]) -> Dict[str, any]:
     logger.info("Starting real cloud security scan...")
     all_findings = []
     scanned_clouds = []
+    
+    # Discover assets across all clouds
+    logger.info("Discovering cloud assets...")
+    all_assets = AssetInventory.discover_all_assets(credentials)
     
     aws_creds = credentials.get('aws', {})
     if aws_creds.get('access_key') and aws_creds.get('secret_key'):
@@ -131,6 +136,40 @@ def run_cloud_scan(credentials: Dict[str, Dict[str, str]]) -> Dict[str, any]:
     attack_engine = AttackEngine()
     attack_paths = attack_engine.generate_attack_paths(all_findings)
     
+    # Privilege escalation modeling (AWS only for now)
+    if 'AWS' in scanned_clouds:
+        logger.info("Analyzing privilege escalation paths...")
+        from core.privilege_escalation import PrivilegeEscalationModeler
+        try:
+            aws_session = None
+            if aws_creds.get('access_key'):
+                import boto3
+                aws_session = boto3.Session(
+                    aws_access_key_id=aws_creds['access_key'],
+                    aws_secret_access_key=aws_creds['secret_key'],
+                    region_name=aws_creds.get('region', 'us-east-1')
+                )
+            
+            if aws_session:
+                escalation_result = PrivilegeEscalationModeler.model_privilege_escalation(
+                    aws_session, all_findings
+                )
+                
+                # Add escalation paths as special attack scenarios
+                for esc_path in escalation_result.get('escalation_paths', []):
+                    attack_paths.append({
+                        'title': esc_path['title'],
+                        'severity': esc_path['severity'],
+                        'cloud': esc_path['cloud'],
+                        'steps': esc_path['steps'],
+                        'impact': esc_path['impact'],
+                        'type': 'privilege_escalation'
+                    })
+                
+                logger.info(f"Found {escalation_result['total_paths']} privilege escalation paths")
+        except Exception as e:
+            logger.error(f"Privilege escalation analysis failed: {e}")
+    
     # Generate AI-powered attack scenarios (if enabled)
     logger.info("Generating AI-powered attack scenarios...")
     ai_attacks = ai_analyzer.generate_ai_attack_scenarios(all_findings)
@@ -157,9 +196,18 @@ def run_cloud_scan(credentials: Dict[str, Dict[str, str]]) -> Dict[str, any]:
     remediation_engine = RemediationEngine()
     remediation_scripts = remediation_engine.generate(all_findings)
     
+    # Compliance framework mapping
+    logger.info("Mapping findings to compliance frameworks...")
+    from core.compliance_mapper import ComplianceMapper
+    compliance_results = ComplianceMapper.map_findings_to_compliance(all_findings)
+    compliance_summary = ComplianceMapper.get_framework_summary(compliance_results)
+    logger.info(f"Compliance mapping complete: {compliance_summary}")
+    
     return {
         "findings": all_findings,
         "attacks": attack_paths,
         "risk": risk_analysis,
-        "remediation": remediation_scripts
+        "remediation": remediation_scripts,
+        "assets": all_assets,
+        "compliance": compliance_results
     }

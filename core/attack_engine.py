@@ -96,6 +96,23 @@ class AttackEngine:
                     "impact": "Organization's cloud infrastructure used for malware distribution. Reputation damage, potential legal liability, and abuse of cloud resources."
                 })
                 processed_types.add("azure_malware")
+            
+            elif "storage" in title and "public" in title and cloud == "Azure" and "azure_exfiltration" not in processed_types:
+                attack_paths.append({
+                    "title": "Azure Storage Data Exfiltration",
+                    "severity": "Critical",
+                    "cloud": cloud,
+                    "steps": [
+                        "Discover publicly accessible Azure storage account",
+                        "Enumerate containers and blobs without authentication",
+                        "Download sensitive data and configuration files",
+                        "Extract credentials and connection strings",
+                        "Use discovered secrets to access other Azure resources",
+                        "Establish persistent backdoor access"
+                    ],
+                    "impact": "Complete data breach with potential for full Azure subscription compromise. Attacker gains access to sensitive data and can pivot to other resources."
+                })
+                processed_types.add("azure_exfiltration")
                 
             elif "public gcs" in title and "gcs_leak" not in processed_types:
                 attack_paths.append({
@@ -113,6 +130,23 @@ class AttackEngine:
                     "impact": "Large-scale data breach with regulatory consequences. GDPR/CCPA violations, customer data exposure, and potential ransomware extortion."
                 })
                 processed_types.add("gcs_leak")
+            
+            elif "bucket" in title and "public" in title and cloud == "GCP" and "gcp_exfiltration" not in processed_types:
+                attack_paths.append({
+                    "title": "GCP Storage Data Exfiltration",
+                    "severity": "Critical",
+                    "cloud": cloud,
+                    "steps": [
+                        "Discover publicly accessible GCS bucket",
+                        "Enumerate bucket objects without authentication",
+                        "Download sensitive files and backups",
+                        "Search for service account keys and credentials",
+                        "Use discovered credentials to access other GCP services",
+                        "Establish persistent access via compromised service accounts"
+                    ],
+                    "impact": "Complete data breach with potential for full GCP project compromise. Attacker gains access to sensitive data and can pivot to other cloud resources."
+                })
+                processed_types.add("gcp_exfiltration")
                 
             elif "https" in title and "not enforced" in title and "mitm_attack" not in processed_types:
                 attack_paths.append({

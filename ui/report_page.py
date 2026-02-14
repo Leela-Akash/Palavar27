@@ -1,589 +1,819 @@
-"""Security findings report page."""
+"""Findings Page - Professional Security Operations Dashboard."""
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QScrollArea, QLabel, QTextEdit, 
-    QPushButton, QHBoxLayout, QApplication, QGridLayout, QProgressBar
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, 
+    QFrame, QTableWidget, QTableWidgetItem, QPushButton, QTextEdit,
+    QApplication, QHeaderView, QProgressBar
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal, QPropertyAnimation, QEasingCurve, QRect
+from PySide6.QtGui import QFont
 import config
-from components.section_header import SectionHeader
-from components.cyber_card import CyberCard
-from components.status_badge import StatusBadge
+
+
+class ExecutiveSummaryCard(QWidget):
+    """Large executive metric card."""
+    
+    def __init__(self, title: str, value: str = "--", subtitle: str = "", color: str = None):
+        super().__init__()
+        self.title_text = title
+        self.value_text = value
+        self.subtitle_text = subtitle
+        self.color = color or config.COLOR_PRIMARY
+        self.setup_ui()
+    
+    def setup_ui(self):
+        self.setStyleSheet(f"""
+            QWidget {{
+                background-color: {config.COLOR_CARD};
+                border: 1px solid {config.COLOR_BORDER};
+                border-radius: {config.CARD_BORDER_RADIUS}px;
+            }}
+        """)
+        
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(config.SPACING_LG, config.SPACING_LG, config.SPACING_LG, config.SPACING_LG)
+        layout.setSpacing(config.SPACING_SM)
+        
+        # Title
+        title = QLabel(self.title_text.upper())
+        title.setStyleSheet(f"""
+            color: {config.COLOR_TEXT_DIM};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_SMALL}pt;
+            font-weight: 600;
+            letter-spacing: 1px;
+        """)
+        layout.addWidget(title)
+        
+        # Value (BIG)
+        self.value_label = QLabel(self.value_text)
+        self.value_label.setStyleSheet(f"""
+            color: {self.color};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_HERO}pt;
+            font-weight: 700;
+        """)
+        layout.addWidget(self.value_label)
+        
+        # Subtitle
+        subtitle = QLabel(self.subtitle_text)
+        subtitle.setStyleSheet(f"""
+            color: {config.COLOR_TEXT_DIM};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_SMALL}pt;
+        """)
+        layout.addWidget(subtitle)
+        
+        layout.addStretch()
+    
+    def update_value(self, value: str, color: str = None):
+        self.value_label.setText(value)
+        if color:
+            self.value_label.setStyleSheet(f"""
+                color: {color};
+                font-family: {config.FONT_FAMILY};
+                font-size: {config.FONT_SIZE_HERO}pt;
+                font-weight: 700;
+            """)
+
+
+class SeverityBar(QWidget):
+    """Horizontal severity distribution bar with clickable chips."""
+    
+    severity_clicked = Signal(str)
+    
+    def __init__(self):
+        super().__init__()
+        self.critical = 0
+        self.high = 0
+        self.medium = 0
+        self.low = 0
+        self.active_filter = None
+        self.setup_ui()
+    
+    def setup_ui(self):
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(config.SPACING_LG)
+        
+        severities = [
+            ("Critical", config.COLOR_CRITICAL),
+            ("High", "#ff6b6b"),
+            ("Medium", config.COLOR_WARNING),
+            ("Low", "#4dabf7")
+        ]
+        
+        self.chips = {}
+        for name, color in severities:
+            chip = QPushButton()
+            chip.setCursor(Qt.PointingHandCursor)
+            chip.setProperty("severity", name)
+            chip.clicked.connect(lambda checked, n=name: self.on_chip_clicked(n))
+            
+            chip_layout = QVBoxLayout(chip)
+            chip_layout.setContentsMargins(config.SPACING_MD, config.SPACING_SM, config.SPACING_MD, config.SPACING_SM)
+            chip_layout.setSpacing(4)
+            
+            count_label = QLabel("0")
+            count_label.setStyleSheet(f"""
+                color: {color};
+                font-family: {config.FONT_FAMILY};
+                font-size: {config.FONT_SIZE_TITLE}pt;
+                font-weight: 700;
+            """)
+            count_label.setAlignment(Qt.AlignCenter)
+            chip_layout.addWidget(count_label)
+            
+            name_label = QLabel(name)
+            name_label.setStyleSheet(f"""
+                color: {config.COLOR_TEXT_DIM};
+                font-family: {config.FONT_FAMILY};
+                font-size: {config.FONT_SIZE_SMALL}pt;
+            """)
+            name_label.setAlignment(Qt.AlignCenter)
+            chip_layout.addWidget(name_label)
+            
+            self.chips[name] = (chip, count_label)
+            self.update_chip_style(name, color, False)
+            layout.addWidget(chip)
+        
+        layout.addStretch()
+    
+    def update_distribution(self, critical: int, high: int, medium: int, low: int):
+        self.chips["Critical"][1].setText(str(critical))
+        self.chips["High"][1].setText(str(high))
+        self.chips["Medium"][1].setText(str(medium))
+        self.chips["Low"][1].setText(str(low))
+    
+    def on_chip_clicked(self, severity: str):
+        if self.active_filter == severity:
+            self.active_filter = None
+        else:
+            self.active_filter = severity
+        
+        colors = {"Critical": config.COLOR_CRITICAL, "High": "#ff6b6b", "Medium": config.COLOR_WARNING, "Low": "#4dabf7"}
+        for name, color in colors.items():
+            self.update_chip_style(name, color, name == self.active_filter)
+        
+        self.severity_clicked.emit(self.active_filter or "")
+    
+    def update_chip_style(self, name: str, color: str, active: bool):
+        chip = self.chips[name][0]
+        chip.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {color + '25' if active else 'transparent'};
+                border: 2px solid {color if active else config.COLOR_BORDER};
+                border-radius: {config.CARD_BORDER_RADIUS}px;
+            }}
+            QPushButton:hover {{
+                background-color: {color}15;
+                border-color: {color};
+            }}
+        """)
+
+
+class FindingsTable(QTableWidget):
+    """Professional findings table with expandable rows."""
+    
+    row_clicked = Signal(dict)
+    
+    def __init__(self):
+        super().__init__()
+        self.findings_data = []
+        self.expanded_rows = set()
+        self.remediation_data = []
+        self.setup_ui()
+    
+    def setup_ui(self):
+        self.setColumnCount(5)
+        self.setHorizontalHeaderLabels(["Severity", "Service", "Finding", "Risk", "Fix"])
+        
+        # Table styling
+        self.setStyleSheet(f"""
+            QTableWidget {{
+                background-color: {config.COLOR_CARD};
+                border: 1px solid {config.COLOR_BORDER};
+                border-radius: {config.CARD_BORDER_RADIUS}px;
+                gridline-color: {config.COLOR_BORDER};
+                font-family: {config.FONT_FAMILY};
+                font-size: {config.FONT_SIZE_NORMAL}pt;
+            }}
+            QTableWidget::item {{
+                padding: {config.SPACING_MD}px;
+                color: {config.COLOR_TEXT};
+            }}
+            QTableWidget::item:selected {{
+                background-color: {config.COLOR_PRIMARY}15;
+                color: {config.COLOR_PRIMARY};
+            }}
+            QTableWidget::item:hover {{
+                background-color: {config.COLOR_CARD_HOVER};
+            }}
+            QHeaderView::section {{
+                background-color: {config.COLOR_BACKGROUND};
+                color: {config.COLOR_TEXT_DIM};
+                padding: {config.SPACING_MD}px;
+                border: none;
+                border-bottom: 2px solid {config.COLOR_BORDER};
+                font-weight: 600;
+                text-transform: uppercase;
+                font-size: {config.FONT_SIZE_SMALL}pt;
+            }}
+        """)
+        
+        # Column widths
+        header = self.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        
+        self.verticalHeader().setVisible(False)
+        self.setSelectionBehavior(QTableWidget.SelectRows)
+        self.setSelectionMode(QTableWidget.SingleSelection)
+        self.setEditTriggers(QTableWidget.NoEditTriggers)
+        
+        self.cellClicked.connect(self.on_row_clicked)
+    
+    def load_findings(self, findings: list, remediation: list = None):
+        self.findings_data = findings
+        self.remediation_data = remediation or []
+        self.expanded_rows.clear()
+        self.render_table()
+    def render_table(self):
+        self.setRowCount(0)
+        
+        for idx, finding in enumerate(self.findings_data):
+            row = self.rowCount()
+            self.insertRow(row)
+            
+            # Main row
+            severity = finding.get('severity', 'Unknown')
+            severity_item = QTableWidgetItem(f"{'▼' if idx in self.expanded_rows else '▶'} {severity.upper()}")
+            severity_colors = {
+                'Critical': config.COLOR_CRITICAL,
+                'High': '#ff6b6b',
+                'Medium': config.COLOR_WARNING,
+                'Low': '#4dabf7'
+            }
+            color = severity_colors.get(severity, config.COLOR_TEXT)
+            severity_item.setForeground(Qt.GlobalColor(color))
+            font = QFont(config.FONT_FAMILY, config.FONT_SIZE_NORMAL)
+            font.setBold(True)
+            severity_item.setFont(font)
+            severity_item.setData(Qt.UserRole, idx)
+            self.setItem(row, 0, severity_item)
+            
+            service_item = QTableWidgetItem(finding.get('cloud', 'Unknown'))
+            service_item.setData(Qt.UserRole, idx)
+            self.setItem(row, 1, service_item)
+            
+            title = finding.get('title', 'Unknown')
+            finding_item = QTableWidgetItem(title)
+            finding_item.setData(Qt.UserRole, idx)
+            self.setItem(row, 2, finding_item)
+            
+            risk_item = QTableWidgetItem(finding.get('impact', 'Unknown'))
+            risk_item.setData(Qt.UserRole, idx)
+            self.setItem(row, 3, risk_item)
+            
+            fix_item = QTableWidgetItem("✓ YES")
+            fix_item.setForeground(Qt.GlobalColor(config.COLOR_SUCCESS))
+            fix_item.setData(Qt.UserRole, idx)
+            self.setItem(row, 4, fix_item)
+            
+            # Expanded details row
+            if idx in self.expanded_rows:
+                detail_row = self.rowCount()
+                self.insertRow(detail_row)
+                self.setRowHeight(detail_row, 200)
+                
+                detail_widget = self.create_detail_widget(finding)
+                self.setCellWidget(detail_row, 0, detail_widget)
+                self.setSpan(detail_row, 0, 1, 5)
+    
+    def create_detail_widget(self, finding: dict) -> QWidget:
+        widget = QWidget()
+        widget.setStyleSheet(f"background-color: {config.COLOR_BACKGROUND}; padding: {config.SPACING_MD}px;")
+        
+        layout = QVBoxLayout(widget)
+        layout.setSpacing(config.SPACING_SM)
+        
+        # Description
+        desc = QLabel(finding.get('description', 'No description'))
+        desc.setWordWrap(True)
+        desc.setStyleSheet(f"color: {config.COLOR_TEXT}; font-size: {config.FONT_SIZE_NORMAL}pt;")
+        layout.addWidget(desc)
+        
+        # Remediation
+        remediation = next((r for r in self.remediation_data if finding['cloud'] == r['cloud'] and finding['title'].lower() in r['title'].lower()), None)
+        
+        if remediation:
+            rem_layout = QHBoxLayout()
+            rem_layout.setSpacing(config.SPACING_MD)
+            
+            # CLI
+            cli_script = remediation.get('cli_script', '')
+            if cli_script:
+                cli_container = QWidget()
+                cli_layout = QVBoxLayout(cli_container)
+                cli_layout.setSpacing(4)
+                
+                cli_label = QLabel("CLI Fix:")
+                cli_label.setStyleSheet(f"color: {config.COLOR_PRIMARY}; font-weight: 600;")
+                cli_layout.addWidget(cli_label)
+                
+                cli_text = QLabel(cli_script[:100] + "..." if len(cli_script) > 100 else cli_script)
+                cli_text.setStyleSheet(f"color: {config.COLOR_TEXT_DIM}; font-family: {config.FONT_MONO}; font-size: {config.FONT_SIZE_SMALL}pt;")
+                cli_layout.addWidget(cli_text)
+                
+                cli_btn = QPushButton("📋 Copy CLI")
+                cli_btn.clicked.connect(lambda: self.copy_to_clipboard(cli_script))
+                cli_btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: {config.COLOR_PRIMARY}15;
+                        color: {config.COLOR_PRIMARY};
+                        border: 1px solid {config.COLOR_PRIMARY};
+                        border-radius: 4px;
+                        padding: 4px 12px;
+                    }}
+                    QPushButton:hover {{ background-color: {config.COLOR_PRIMARY}25; }}
+                """)
+                cli_layout.addWidget(cli_btn)
+                
+                rem_layout.addWidget(cli_container)
+            
+            # Terraform
+            tf_script = remediation.get('terraform', '')
+            if tf_script:
+                tf_container = QWidget()
+                tf_layout = QVBoxLayout(tf_container)
+                tf_layout.setSpacing(4)
+                
+                tf_label = QLabel("Terraform Fix:")
+                tf_label.setStyleSheet(f"color: {config.COLOR_ACCENT}; font-weight: 600;")
+                tf_layout.addWidget(tf_label)
+                
+                tf_text = QLabel(tf_script[:100] + "..." if len(tf_script) > 100 else tf_script)
+                tf_text.setStyleSheet(f"color: {config.COLOR_TEXT_DIM}; font-family: {config.FONT_MONO}; font-size: {config.FONT_SIZE_SMALL}pt;")
+                tf_layout.addWidget(tf_text)
+                
+                tf_btn = QPushButton("📋 Copy Terraform")
+                tf_btn.clicked.connect(lambda: self.copy_to_clipboard(tf_script))
+                tf_btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: {config.COLOR_ACCENT}15;
+                        color: {config.COLOR_ACCENT};
+                        border: 1px solid {config.COLOR_ACCENT};
+                        border-radius: 4px;
+                        padding: 4px 12px;
+                    }}
+                    QPushButton:hover {{ background-color: {config.COLOR_ACCENT}25; }}
+                """)
+                tf_layout.addWidget(tf_btn)
+                
+                rem_layout.addWidget(tf_container)
+            
+            layout.addLayout(rem_layout)
+        
+        return widget
+    
+    def copy_to_clipboard(self, text: str):
+        clipboard = QApplication.clipboard()
+        clipboard.setText(text)
+        from components.toast import show_toast
+        show_toast(self.window(), "Copied to clipboard!")
+    
+    def on_row_clicked(self, row: int, column: int):
+        item = self.item(row, 0)
+        if not item:
+            return
+        
+        idx = item.data(Qt.UserRole)
+        if idx is None:
+            return
+        
+        if idx in self.expanded_rows:
+            self.expanded_rows.remove(idx)
+        else:
+            self.expanded_rows.add(idx)
+        
+        self.render_table()
+
+
+class DetailsPanel(QWidget):
+    """Slide-out details panel - right side."""
+    
+    close_requested = Signal()
+    
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.current_finding = None
+        self.current_remediation = None
+        self.setup_ui()
+        self.hide()
+    
+    def setup_ui(self):
+        self.setFixedWidth(500)
+        self.setStyleSheet(f"""
+            QWidget {{
+                background-color: {config.COLOR_CARD};
+                border-left: 2px solid {config.COLOR_BORDER};
+            }}
+        """)
+        
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(config.SPACING_LG, config.SPACING_LG, config.SPACING_LG, config.SPACING_LG)
+        layout.setSpacing(config.SPACING_LG)
+        
+        # Header
+        header_layout = QHBoxLayout()
+        
+        self.title_label = QLabel("Finding Details")
+        self.title_label.setStyleSheet(f"""
+            color: {config.COLOR_TEXT};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_HEADER}pt;
+            font-weight: 600;
+        """)
+        header_layout.addWidget(self.title_label)
+        
+        header_layout.addStretch()
+        
+        close_btn = QPushButton("✕")
+        close_btn.setFixedSize(32, 32)
+        close_btn.clicked.connect(self.close_requested.emit)
+        close_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: transparent;
+                color: {config.COLOR_TEXT_DIM};
+                border: none;
+                font-size: 18pt;
+            }}
+            QPushButton:hover {{
+                color: {config.COLOR_TEXT};
+                background-color: {config.COLOR_BACKGROUND};
+                border-radius: 4px;
+            }}
+        """)
+        header_layout.addWidget(close_btn)
+        
+        layout.addLayout(header_layout)
+        
+        # Scroll area for content
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("background-color: transparent;")
+        
+        scroll_content = QWidget()
+        self.content_layout = QVBoxLayout(scroll_content)
+        self.content_layout.setSpacing(config.SPACING_LG)
+        
+        scroll.setWidget(scroll_content)
+        layout.addWidget(scroll)
+    
+    def show_finding(self, finding: dict, remediation: dict = None):
+        self.current_finding = finding
+        self.current_remediation = remediation
+        
+        # Clear existing content
+        while self.content_layout.count():
+            item = self.content_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        
+        # Severity badge
+        severity = finding.get('severity', 'Unknown')
+        severity_label = QLabel(severity.upper())
+        severity_colors = {
+            'Critical': config.COLOR_CRITICAL,
+            'High': '#ff6b6b',
+            'Medium': config.COLOR_WARNING,
+            'Low': '#4dabf7'
+        }
+        color = severity_colors.get(severity, config.COLOR_TEXT)
+        severity_label.setStyleSheet(f"""
+            color: {color};
+            background-color: {color}22;
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_SMALL}pt;
+            font-weight: 700;
+            padding: 4px 12px;
+            border-radius: 4px;
+        """)
+        self.content_layout.addWidget(severity_label, alignment=Qt.AlignLeft)
+        
+        # Title
+        title = QLabel(finding.get('title', 'Unknown'))
+        title.setWordWrap(True)
+        title.setStyleSheet(f"""
+            color: {config.COLOR_TEXT};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_HEADER}pt;
+            font-weight: 600;
+        """)
+        self.content_layout.addWidget(title)
+        
+        # Description section
+        self.add_section("Description", finding.get('description', 'No description available'))
+        
+        # Impact section
+        self.add_section("Why This Is Dangerous", finding.get('impact', 'Security risk'))
+        
+        # CLI Fix
+        if remediation:
+            cli_script = remediation.get('cli_script', '')
+            if cli_script:
+                self.add_code_section("CLI Fix", cli_script, config.COLOR_PRIMARY)
+        
+        # Terraform Fix
+        if remediation:
+            tf_script = remediation.get('terraform', '')
+            if tf_script:
+                self.add_code_section("Terraform Fix", tf_script, config.COLOR_ACCENT)
+        
+        self.content_layout.addStretch()
+        self.show()
+    
+    def add_section(self, title: str, content: str):
+        section_title = QLabel(title)
+        section_title.setStyleSheet(f"""
+            color: {config.COLOR_TEXT};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_MEDIUM}pt;
+            font-weight: 600;
+            margin-top: {config.SPACING_MD}px;
+        """)
+        self.content_layout.addWidget(section_title)
+        
+        section_content = QLabel(content)
+        section_content.setWordWrap(True)
+        section_content.setStyleSheet(f"""
+            color: {config.COLOR_TEXT_DIM};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_NORMAL}pt;
+            line-height: 1.6;
+        """)
+        self.content_layout.addWidget(section_content)
+    
+    def add_code_section(self, title: str, code: str, color: str):
+        section_title = QLabel(title)
+        section_title.setStyleSheet(f"""
+            color: {config.COLOR_TEXT};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_MEDIUM}pt;
+            font-weight: 600;
+            margin-top: {config.SPACING_MD}px;
+        """)
+        self.content_layout.addWidget(section_title)
+        
+        code_edit = QTextEdit()
+        code_edit.setPlainText(code)
+        code_edit.setReadOnly(True)
+        code_edit.setMaximumHeight(120)
+        code_edit.setStyleSheet(f"""
+            QTextEdit {{
+                background-color: {config.COLOR_BACKGROUND};
+                color: {color};
+                border: 1px solid {config.COLOR_BORDER};
+                border-radius: 4px;
+                padding: {config.SPACING_SM}px;
+                font-family: {config.FONT_MONO};
+                font-size: {config.FONT_SIZE_SMALL}pt;
+            }}
+        """)
+        self.content_layout.addWidget(code_edit)
+        
+        copy_btn = QPushButton(f"📋 Copy {title}")
+        copy_btn.clicked.connect(lambda: self.copy_to_clipboard(code))
+        copy_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {color}15;
+                color: {color};
+                border: 1px solid {color};
+                border-radius: 4px;
+                padding: {config.SPACING_SM}px {config.SPACING_MD}px;
+                font-family: {config.FONT_FAMILY};
+                font-size: {config.FONT_SIZE_SMALL}pt;
+            }}
+            QPushButton:hover {{
+                background-color: {color}25;
+            }}
+        """)
+        self.content_layout.addWidget(copy_btn, alignment=Qt.AlignLeft)
+    
+    def copy_to_clipboard(self, text: str):
+        clipboard = QApplication.clipboard()
+        clipboard.setText(text)
+        from components.toast import show_toast
+        show_toast(self.parent(), "Copied to clipboard!")
 
 
 class ReportPage(QWidget):
-    """Security findings report page."""
+    """Professional Security Operations Dashboard - Findings Page."""
     
     def __init__(self, parent=None):
-        """Initialize report page."""
         super().__init__(parent)
         self.findings = []
         self.current_result = {}
         self.setup_ui()
-        
+    
     def setup_ui(self):
-        """Setup report UI."""
-        # Main vertical layout
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(config.SPACING_LG, config.SPACING_LG, config.SPACING_LG, config.SPACING_LG)
-        layout.setSpacing(0)
+        main_layout = QHBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
         
-        # Scroll area
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("""
-            QScrollArea {
-                border: none;
-                background-color: transparent;
-            }
-        """)
+        # Main content area
+        self.content_widget = QWidget()
+        self.main_content_layout = QVBoxLayout(self.content_widget)
+        self.main_content_layout.setContentsMargins(config.SPACING_XXL, config.SPACING_XXL, config.SPACING_XXL, config.SPACING_XXL)
+        self.main_content_layout.setSpacing(config.SPACING_XXL)
         
-        # Container for centered content
-        scroll_content = QWidget()
-        scroll_layout = QHBoxLayout(scroll_content)
-        scroll_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.addWidget(self.content_widget)
         
-        # Left stretch
-        scroll_layout.addStretch()
+        # Details panel (hidden by default)
+        self.details_panel = DetailsPanel(self)
+        self.details_panel.close_requested.connect(self.details_panel.hide)
+        main_layout.addWidget(self.details_panel)
         
-        # Centered content (max 1100px)
-        self.findings_container = QWidget()
-        self.findings_container.setMaximumWidth(1100)
-        self.findings_layout = QVBoxLayout(self.findings_container)
-        self.findings_layout.setSpacing(32)
-        self.findings_layout.setContentsMargins(0, 0, 0, 0)
+        # Show empty state initially
+        self.show_empty_state()
+    
+    def show_empty_state(self):
+        """Show empty state when no findings exist."""
+        from components.empty_state import EmptyState
         
-        # Header with export buttons
-        header_layout = QHBoxLayout()
-        header_layout.setSpacing(config.SPACING_MD)
-        header_layout.addStretch()
-        
-        from components.glow_button import GlowButton
-        self.export_json_btn = GlowButton("Export JSON")
-        self.export_json_btn.clicked.connect(self.export_json)
-        header_layout.addWidget(self.export_json_btn)
-        
-        self.export_pdf_btn = GlowButton("Export PDF", primary=False)
-        self.export_pdf_btn.clicked.connect(self.export_pdf)
-        header_layout.addWidget(self.export_pdf_btn)
-        
-        self.findings_layout.addLayout(header_layout)
-        
-        # Empty state
-        self.empty_card = None
-        
-        self.findings_layout.addStretch()
-        
-        scroll_layout.addWidget(self.findings_container)
-        
-        # Right stretch
-        scroll_layout.addStretch()
-        
-        scroll.setWidget(scroll_content)
-        layout.addWidget(scroll)
-        
-    def update_findings(self, result: dict):
-        """
-        Update report with new findings and remediation.
-        
-        Args:
-            result: Dictionary with 'findings', 'risk', and 'remediation'
-        """
-        self.current_result = result
-        self.findings = result.get('findings', [])
-        risk = result.get('risk', {})
-        remediation = result.get('remediation', [])
-        attacks = result.get('attacks', [])
-        
-        # Clear existing widgets (skip first item which is header with export buttons)
-        while self.findings_layout.count() > 1:
-            item = self.findings_layout.takeAt(1)
+        # Clear layout
+        while self.main_content_layout.count():
+            item = self.main_content_layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-            elif item.layout():
-                while item.layout().count():
-                    child = item.layout().takeAt(0)
-                    if child.widget():
-                        child.widget().deleteLater()
         
-        if not self.findings:
-            empty_card = CyberCard()
-            empty_layout = QVBoxLayout()
-            empty_layout.setAlignment(Qt.AlignCenter)
-            empty_layout.setSpacing(config.SPACING_SM)
-            
-            icon_label = QLabel("🟢")
-            icon_label.setStyleSheet(f"""
-                font-size: 48pt;
-            """)
-            icon_label.setAlignment(Qt.AlignCenter)
-            empty_layout.addWidget(icon_label)
-            
-            title_label = QLabel("No vulnerabilities detected")
-            title_label.setStyleSheet(f"""
-                color: {config.COLOR_PRIMARY};
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_TITLE}pt;
-                font-weight: bold;
-            """)
-            title_label.setAlignment(Qt.AlignCenter)
-            empty_layout.addWidget(title_label)
-            
-            subtitle_label = QLabel("Your cloud environment follows security best practices.")
-            subtitle_label.setStyleSheet(f"""
-                color: {config.COLOR_TEXT}88;
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-            """)
-            subtitle_label.setAlignment(Qt.AlignCenter)
-            empty_layout.addWidget(subtitle_label)
-            
-            empty_card.add_layout(empty_layout)
-            self.findings_layout.insertWidget(1, empty_card)
-        else:
-            # Executive Summary Header
-            summary_header = SectionHeader("📊 Executive Summary")
-            self.findings_layout.insertWidget(1, summary_header)
-            
-            # 4-card grid (2x2)
-            summary_grid = QGridLayout()
-            summary_grid.setSpacing(20)
-            
-            # Row 0: Score | Risk
-            score_card = self.create_score_card(risk)
-            summary_grid.addWidget(score_card, 0, 0)
-            
-            risk_card = self.create_risk_level_card(risk)
-            summary_grid.addWidget(risk_card, 0, 1)
-            
-            # Row 1: Findings | Attack Paths
-            findings_card = self.create_findings_count_card(len(self.findings))
-            summary_grid.addWidget(findings_card, 1, 0)
-            
-            attacks_card = self.create_attacks_count_card(len(attacks))
-            summary_grid.addWidget(attacks_card, 1, 1)
-            
-            self.findings_layout.insertLayout(2, summary_grid)
-            
-            # Risks & Findings section
-            if self.findings:
-                findings_header = SectionHeader("🔍 Risks & Findings")
-                self.findings_layout.insertWidget(3, findings_header)
-                
-                # Create collapsible vulnerability cards
-                insert_index = 4
-                for finding in self.findings:
-                    # Find matching remediation
-                    matching_remediation = None
-                    for rem in remediation:
-                        if finding['cloud'] == rem['cloud'] and finding['title'].lower() in rem['title'].lower():
-                            matching_remediation = rem
-                            break
-                    
-                    # Find matching attack
-                    matching_attack = None
-                    for attack in attacks:
-                        if finding['cloud'] == attack['cloud']:
-                            matching_attack = attack
-                            break
-                    
-                    card = self.create_collapsible_vulnerability_card(finding, matching_remediation, matching_attack)
-                    self.findings_layout.insertWidget(insert_index, card)
-                    insert_index += 1
+        empty = EmptyState(
+            "📋",
+            "No Security Findings Yet",
+            "Run a security scan to discover vulnerabilities and misconfigurations in your cloud infrastructure.\n\nFindings will include severity levels, descriptions, and remediation steps.",
+            "🚀 Launch Security Scan"
+        )
+        empty.action_clicked.connect(self.navigate_to_cloud_setup)
         
-        self.findings_layout.addStretch()
+        self.main_content_layout.addStretch()
+        self.main_content_layout.addWidget(empty)
+        self.main_content_layout.addStretch()
+    
+    def show_findings_dashboard(self):
+        """Show full findings dashboard."""
+        from components.glow_button import GlowButton
         
-    def create_score_card(self, risk: dict) -> CyberCard:
-        """Create security score card."""
-        card = CyberCard()
-        layout = QVBoxLayout()
-        layout.setSpacing(config.SPACING_SM)
+        # Clear layout
+        while self.main_content_layout.count():
+            item = self.main_content_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
         
-        title = QLabel("Security Score")
-        title.setStyleSheet(f"""
-            color: {config.COLOR_TEXT};
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-            font-weight: bold;
-        """)
-        layout.addWidget(title)
+        # Export buttons (top right)
+        export_layout = QHBoxLayout()
+        export_layout.addStretch()
         
-        security_score = risk.get('security_score', 0)
-        score_label = QLabel(f"{security_score}/100")
+        self.export_json_btn = GlowButton("Export JSON")
+        self.export_json_btn.setToolTip("Export report as JSON (Ctrl+E)")
+        self.export_json_btn.clicked.connect(self.export_json)
+        export_layout.addWidget(self.export_json_btn)
         
-        if security_score >= 80:
-            score_color = config.COLOR_PRIMARY
-        elif security_score >= 60:
-            score_color = config.COLOR_WARNING
-        else:
-            score_color = config.COLOR_CRITICAL
+        self.export_pdf_btn = GlowButton("Export PDF", primary=False)
+        self.export_pdf_btn.setToolTip("Export report as PDF (coming soon)")
+        self.export_pdf_btn.clicked.connect(self.export_pdf)
+        export_layout.addWidget(self.export_pdf_btn)
         
-        score_label.setStyleSheet(f"""
-            color: {score_color};
-            font-family: {config.FONT_FAMILY};
-            font-size: 32pt;
-            font-weight: bold;
-        """)
-        layout.addWidget(score_label)
+        self.main_content_layout.addLayout(export_layout)
         
-        # Progress bar
-        progress = QProgressBar()
-        progress.setMaximumWidth(220)
-        progress.setMaximumHeight(8)
-        progress.setValue(security_score)
-        progress.setTextVisible(False)
-        progress.setStyleSheet(f"""
-            QProgressBar {{
-                border: none;
-                border-radius: 4px;
-                background-color: {config.COLOR_BACKGROUND};
-            }}
-            QProgressBar::chunk {{
-                background-color: {score_color};
-                border-radius: 4px;
+        # Executive Summary (4 cards)
+        summary_layout = QHBoxLayout()
+        summary_layout.setSpacing(config.SPACING_LG)
+        
+        self.score_card = ExecutiveSummaryCard("Security Score", "--", "Cloud security posture")
+        self.risk_card = ExecutiveSummaryCard("Risk Level", "--", "Current threat level")
+        self.findings_card = ExecutiveSummaryCard("Total Findings", "--", "Security issues")
+        self.attacks_card = ExecutiveSummaryCard("Attack Paths", "--", "Exploitation vectors")
+        
+        summary_layout.addWidget(self.score_card)
+        summary_layout.addWidget(self.risk_card)
+        summary_layout.addWidget(self.findings_card)
+        summary_layout.addWidget(self.attacks_card)
+        
+        self.main_content_layout.addLayout(summary_layout)
+        
+        # Risk Distribution
+        risk_dist_card = QWidget()
+        risk_dist_card.setStyleSheet(f"""
+            QWidget {{
+                background-color: {config.COLOR_CARD};
+                border: 1px solid {config.COLOR_BORDER};
+                border-radius: {config.CARD_BORDER_RADIUS}px;
             }}
         """)
-        layout.addWidget(progress)
+        risk_dist_layout = QVBoxLayout(risk_dist_card)
+        risk_dist_layout.setContentsMargins(config.SPACING_LG, config.SPACING_LG, config.SPACING_LG, config.SPACING_LG)
         
-        risk_level = risk.get('risk_level', 'Unknown')
-        risk_label = QLabel(f"Risk: {risk_level}")
-        risk_label.setStyleSheet(f"""
-            color: {config.COLOR_TEXT}88;
+        risk_title = QLabel("RISK DISTRIBUTION")
+        risk_title.setStyleSheet(f"""
+            color: {config.COLOR_TEXT_DIM};
             font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
+            font-size: {config.FONT_SIZE_SMALL}pt;
+            font-weight: 600;
+            letter-spacing: 1px;
         """)
-        layout.addWidget(risk_label)
+        risk_dist_layout.addWidget(risk_title)
         
-        card.add_layout(layout)
-        return card
-    
-    def create_risk_level_card(self, risk: dict) -> CyberCard:
-        """Create risk level card."""
-        card = CyberCard()
-        layout = QVBoxLayout()
-        layout.setSpacing(config.SPACING_SM)
+        self.severity_bar = SeverityBar()
+        self.severity_bar.severity_clicked.connect(self.on_severity_filter)
+        risk_dist_layout.addWidget(self.severity_bar)
         
-        title = QLabel("Risk Level")
-        title.setStyleSheet(f"""
-            color: {config.COLOR_TEXT};
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-            font-weight: bold;
-        """)
-        layout.addWidget(title)
+        self.main_content_layout.addWidget(risk_dist_card)
         
-        risk_level = risk.get('risk_level', 'Unknown').upper()
-        
-        if risk_level == 'CRITICAL':
-            level_color = config.COLOR_CRITICAL
-        elif risk_level == 'HIGH':
-            level_color = config.COLOR_CRITICAL
-        elif risk_level == 'MEDIUM':
-            level_color = config.COLOR_WARNING
-        else:
-            level_color = config.COLOR_PRIMARY
-        
-        level_label = QLabel(risk_level)
-        level_label.setStyleSheet(f"""
-            color: {level_color};
-            font-family: {config.FONT_FAMILY};
-            font-size: 24pt;
-            font-weight: bold;
-        """)
-        layout.addWidget(level_label)
-        
-        desc = QLabel("Current security posture")
-        desc.setStyleSheet(f"""
-            color: {config.COLOR_TEXT}88;
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-        """)
-        layout.addWidget(desc)
-        
-        card.add_layout(layout)
-        return card
-    
-    def create_findings_count_card(self, count: int) -> CyberCard:
-        """Create total findings count card."""
-        card = CyberCard()
-        layout = QVBoxLayout()
-        layout.setSpacing(config.SPACING_SM)
-        
-        title = QLabel("Total Findings")
-        title.setStyleSheet(f"""
-            color: {config.COLOR_TEXT};
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-            font-weight: bold;
-        """)
-        layout.addWidget(title)
-        
-        count_label = QLabel(str(count))
-        count_label.setStyleSheet(f"""
-            color: {config.COLOR_ACCENT};
-            font-family: {config.FONT_FAMILY};
-            font-size: 32pt;
-            font-weight: bold;
-        """)
-        layout.addWidget(count_label)
-        
-        desc = QLabel("Security issues detected")
-        desc.setStyleSheet(f"""
-            color: {config.COLOR_TEXT}88;
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-        """)
-        layout.addWidget(desc)
-        
-        card.add_layout(layout)
-        return card
-    
-    def create_attacks_count_card(self, count: int) -> CyberCard:
-        """Create attack paths count card."""
-        card = CyberCard()
-        layout = QVBoxLayout()
-        layout.setSpacing(config.SPACING_SM)
-        
-        title = QLabel("Attack Paths Found")
-        title.setStyleSheet(f"""
-            color: {config.COLOR_TEXT};
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-            font-weight: bold;
-        """)
-        layout.addWidget(title)
-        
-        count_label = QLabel(str(count))
-        count_label.setStyleSheet(f"""
-            color: {config.COLOR_CRITICAL};
-            font-family: {config.FONT_FAMILY};
-            font-size: 32pt;
-            font-weight: bold;
-        """)
-        layout.addWidget(count_label)
-        
-        desc = QLabel("Potential attack vectors")
-        desc.setStyleSheet(f"""
-            color: {config.COLOR_TEXT}88;
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-        """)
-        layout.addWidget(desc)
-        
-        card.add_layout(layout)
-        return card
-    
-    def create_collapsible_vulnerability_card(self, finding: dict, remediation: dict = None, attack: dict = None) -> CyberCard:
-        """Create collapsible vulnerability card."""
-        card = CyberCard()
-        main_layout = QVBoxLayout()
-        main_layout.setSpacing(12)
-        
-        # Collapsed header (always visible)
-        header_layout = QHBoxLayout()
-        
-        title_label = QLabel(finding["title"])
-        title_label.setStyleSheet(f"""
+        # Findings Table
+        table_title = QLabel("FINDINGS")
+        table_title.setStyleSheet(f"""
             color: {config.COLOR_TEXT};
             font-family: {config.FONT_FAMILY};
             font-size: {config.FONT_SIZE_HEADER}pt;
-            font-weight: bold;
+            font-weight: 600;
         """)
-        header_layout.addWidget(title_label)
-        header_layout.addStretch()
+        self.main_content_layout.addWidget(table_title)
         
-        severity_badge = StatusBadge(finding["severity"], finding["severity"].lower())
-        header_layout.addWidget(severity_badge)
-        
-        cloud_badge = StatusBadge(finding["cloud"], "info")
-        header_layout.addWidget(cloud_badge)
-        
-        main_layout.addLayout(header_layout)
-        
-        # Short description (always visible)
-        short_desc = finding["description"][:100] + "..." if len(finding["description"]) > 100 else finding["description"]
-        desc_label = QLabel(short_desc)
-        desc_label.setWordWrap(True)
-        desc_label.setStyleSheet(f"""
-            color: {config.COLOR_TEXT}cc;
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-        """)
-        main_layout.addWidget(desc_label)
-        
-        # Expandable details container
-        details_widget = QWidget()
-        details_layout = QVBoxLayout(details_widget)
-        details_layout.setContentsMargins(0, 12, 0, 0)
-        details_layout.setSpacing(12)
-        details_widget.setVisible(False)
-        
-        # Full description
-        if len(finding["description"]) > 100:
-            full_desc = QLabel(finding["description"])
-            full_desc.setWordWrap(True)
-            full_desc.setStyleSheet(f"""
-                color: {config.COLOR_TEXT};
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-            """)
-            details_layout.addWidget(full_desc)
-        
-        # Attack Path subsection
-        if attack:
-            attack_header = QLabel("Attack Path")
-            attack_header.setStyleSheet(f"""
-                color: {config.COLOR_TEXT};
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-                font-weight: bold;
-                margin-top: 8px;
-            """)
-            details_layout.addWidget(attack_header)
-            
-            attack_label = QLabel(attack['title'])
-            attack_label.setWordWrap(True)
-            attack_label.setStyleSheet(f"""
-                color: {config.COLOR_ACCENT};
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-                padding-left: {config.SPACING_MD}px;
-            """)
-            details_layout.addWidget(attack_label)
-        
-        # Remediation subsections
-        if remediation:
-            # CLI Fix
-            cli_header = QLabel("CLI Fix")
-            cli_header.setStyleSheet(f"""
-                color: {config.COLOR_TEXT};
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-                font-weight: bold;
-                margin-top: 8px;
-            """)
-            details_layout.addWidget(cli_header)
-            
-            cli_text = QTextEdit()
-            cli_text.setPlainText(remediation.get("cli_script", ""))
-            cli_text.setReadOnly(True)
-            cli_text.setMaximumHeight(80)
-            cli_text.setStyleSheet(f"""
-                QTextEdit {{
-                    background-color: {config.COLOR_BACKGROUND};
-                    color: {config.COLOR_PRIMARY};
-                    border: 1px solid {config.COLOR_BORDER};
-                    border-radius: 4px;
-                    padding: {config.SPACING_SM}px;
-                    font-family: {config.FONT_FAMILY};
-                    font-size: 9pt;
-                }}
-            """)
-            details_layout.addWidget(cli_text)
-            
-            cli_copy_btn = QPushButton("📋 Copy CLI")
-            cli_copy_btn.clicked.connect(lambda: self.copy_to_clipboard(remediation.get("cli_script", "")))
-            cli_copy_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {config.COLOR_CARD};
-                    color: {config.COLOR_PRIMARY};
-                    border: 1px solid {config.COLOR_PRIMARY};
-                    border-radius: 4px;
-                    padding: {config.SPACING_XS}px {config.SPACING_MD}px;
-                    font-family: {config.FONT_FAMILY};
-                    font-size: 9pt;
-                }}
-                QPushButton:hover {{
-                    background-color: {config.COLOR_PRIMARY}22;
-                }}
-            """)
-            details_layout.addWidget(cli_copy_btn, alignment=Qt.AlignLeft)
-            
-            # Terraform Fix
-            tf_header = QLabel("Terraform Fix")
-            tf_header.setStyleSheet(f"""
-                color: {config.COLOR_TEXT};
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-                font-weight: bold;
-                margin-top: 8px;
-            """)
-            details_layout.addWidget(tf_header)
-            
-            tf_text = QTextEdit()
-            tf_text.setPlainText(remediation.get("terraform", ""))
-            tf_text.setReadOnly(True)
-            tf_text.setMaximumHeight(80)
-            tf_text.setStyleSheet(f"""
-                QTextEdit {{
-                    background-color: {config.COLOR_BACKGROUND};
-                    color: {config.COLOR_ACCENT};
-                    border: 1px solid {config.COLOR_BORDER};
-                    border-radius: 4px;
-                    padding: {config.SPACING_SM}px;
-                    font-family: {config.FONT_FAMILY};
-                    font-size: 9pt;
-                }}
-            """)
-            details_layout.addWidget(tf_text)
-            
-            tf_copy_btn = QPushButton("📋 Copy Terraform")
-            tf_copy_btn.clicked.connect(lambda: self.copy_to_clipboard(remediation.get("terraform", "")))
-            tf_copy_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {config.COLOR_CARD};
-                    color: {config.COLOR_ACCENT};
-                    border: 1px solid {config.COLOR_ACCENT};
-                    border-radius: 4px;
-                    padding: {config.SPACING_XS}px {config.SPACING_MD}px;
-                    font-family: {config.FONT_FAMILY};
-                    font-size: 9pt;
-                }}
-                QPushButton:hover {{
-                    background-color: {config.COLOR_ACCENT}22;
-                }}
-            """)
-            details_layout.addWidget(tf_copy_btn, alignment=Qt.AlignLeft)
-        
-        main_layout.addWidget(details_widget)
-        
-        # Toggle button
-        toggle_btn = QPushButton("View Details ▼")
-        toggle_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: transparent;
-                color: {config.COLOR_PRIMARY};
-                border: none;
-                text-align: left;
-                padding: {config.SPACING_XS}px 0px;
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-            }}
-            QPushButton:hover {{
-                color: {config.COLOR_PRIMARY}cc;
-            }}
-        """)
-        
-        def toggle_details():
-            is_visible = details_widget.isVisible()
-            details_widget.setVisible(not is_visible)
-            toggle_btn.setText("Hide Details ▲" if not is_visible else "View Details ▼")
-        
-        toggle_btn.clicked.connect(toggle_details)
-        main_layout.addWidget(toggle_btn)
-        
-        card.add_layout(main_layout)
-        return card
+        self.findings_table = FindingsTable()
+        self.findings_table.row_clicked.connect(self.on_finding_clicked)
+        self.main_content_layout.addWidget(self.findings_table)
     
-    def copy_to_clipboard(self, text: str):
-        """Copy text to system clipboard."""
-        clipboard = QApplication.clipboard()
-        clipboard.setText(text)
-
+    def navigate_to_cloud_setup(self):
+        """Navigate to cloud setup page and focus on scan."""
+        main_window = self.window()
+        if hasattr(main_window, 'navigate_to'):
+            main_window.navigate_to(1)
+    
+    def update_findings(self, result: dict):
+        self.current_result = result
+        self.findings = result.get('findings', [])
+        
+        if not self.findings:
+            self.show_empty_state()
+            return
+        
+        # Show dashboard with findings
+        self.show_findings_dashboard()
+        
+        risk = result.get('risk', {})
+        attacks = result.get('attacks', [])
+        remediation = result.get('remediation', [])
+        
+        # Update executive summary
+        security_score = risk.get('security_score', 0)
+        risk_level = risk.get('risk_level', 'Unknown')
+        
+        score_color = config.COLOR_SUCCESS if security_score >= 80 else config.COLOR_WARNING if security_score >= 60 else config.COLOR_CRITICAL
+        risk_color = config.COLOR_SUCCESS if risk_level == 'Low' else config.COLOR_WARNING if risk_level == 'Medium' else config.COLOR_CRITICAL
+        
+        self.score_card.update_value(f"{security_score}/100", score_color)
+        self.risk_card.update_value(risk_level.upper(), risk_color)
+        self.findings_card.update_value(str(len(self.findings)), config.COLOR_ACCENT)
+        self.attacks_card.update_value(str(len(attacks)), config.COLOR_CRITICAL)
+        
+        # Update severity distribution
+        critical = sum(1 for f in self.findings if f.get('severity') == 'Critical')
+        high = sum(1 for f in self.findings if f.get('severity') == 'High')
+        medium = sum(1 for f in self.findings if f.get('severity') == 'Medium')
+        low = sum(1 for f in self.findings if f.get('severity') == 'Low')
+        self.severity_bar.update_distribution(critical, high, medium, low)
+        
+        # Load findings table
+        self.findings_table.load_findings(self.findings, remediation)
+        
+        # Store remediation for later
+        self.remediation_data = remediation
+    
+    def on_severity_filter(self, severity: str):
+        """Filter findings by severity."""
+        if not severity:
+            self.findings_table.load_findings(self.findings, self.remediation_data)
+        else:
+            filtered = [f for f in self.findings if f.get('severity') == severity]
+            self.findings_table.load_findings(filtered, self.remediation_data)
+    
+    def on_finding_clicked(self, finding: dict):
+        # Find matching remediation
+        remediation = None
+        for rem in self.remediation_data:
+            if finding['cloud'] == rem['cloud'] and finding['title'].lower() in rem['title'].lower():
+                remediation = rem
+                break
+        
+        self.details_panel.show_finding(finding, remediation)
+    
     def export_json(self):
-        """Export report as JSON."""
         if not self.current_result:
             from components.toast import show_toast
-            show_toast(self, "No scan results to export. Run a scan first.")
+            show_toast(self, "No scan results to export")
             return
         
         from PySide6.QtWidgets import QFileDialog
@@ -591,18 +821,12 @@ class ReportPage(QWidget):
         import json
         
         default_name = f"cloudstrike_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-        file_path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Save JSON Report",
-            default_name,
-            "JSON Files (*.json)"
-        )
+        file_path, _ = QFileDialog.getSaveFileName(self, "Save JSON Report", default_name, "JSON Files (*.json)")
         
         if file_path:
             try:
                 with open(file_path, 'w', encoding='utf-8') as f:
                     json.dump(self.current_result, f, indent=4)
-                
                 from components.toast import show_toast
                 show_toast(self, f"Report saved: {file_path}")
             except Exception as e:
@@ -610,85 +834,29 @@ class ReportPage(QWidget):
                 show_toast(self, f"Export failed: {str(e)}")
     
     def export_pdf(self):
-        """Export report as PDF."""
         if not self.current_result:
             from components.toast import show_toast
-            show_toast(self, "No scan results to export. Run a scan first.")
+            show_toast(self, "No scan results to export")
             return
         
         from PySide6.QtWidgets import QFileDialog
         from datetime import datetime
+        from utils.pdf_generator import PDFReportGenerator
         
         default_name = f"cloudstrike_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
-        file_path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Save PDF Report",
-            default_name,
-            "PDF Files (*.pdf)"
-        )
+        file_path, _ = QFileDialog.getSaveFileName(self, "Save PDF Report", default_name, "PDF Files (*.pdf)")
         
         if file_path:
             try:
-                from reportlab.lib.pagesizes import letter
-                from reportlab.lib import colors
-                from reportlab.lib.styles import getSampleStyleSheet
-                from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-                from reportlab.lib.units import inch
+                generator = PDFReportGenerator(file_path)
+                success = generator.generate_report(self.current_result)
                 
-                doc = SimpleDocTemplate(file_path, pagesize=letter)
-                story = []
-                styles = getSampleStyleSheet()
-                
-                # Title
-                title = Paragraph("<b>CloudStrike Security Report</b>", styles['Title'])
-                story.append(title)
-                story.append(Spacer(1, 0.2*inch))
-                
-                # Timestamp
-                timestamp = Paragraph(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", styles['Normal'])
-                story.append(timestamp)
-                story.append(Spacer(1, 0.3*inch))
-                
-                # Risk Summary
-                risk = self.current_result.get('risk', {})
-                summary_data = [
-                    ['Security Score', str(risk.get('security_score', 0))],
-                    ['Risk Level', risk.get('risk_level', 'Unknown')],
-                    ['Total Findings', str(len(self.current_result.get('findings', [])))],
-                    ['Attack Paths', str(len(self.current_result.get('attacks', [])))]  
-                ]
-                
-                summary_table = Table(summary_data, colWidths=[3*inch, 2*inch])
-                summary_table.setStyle(TableStyle([
-                    ('BACKGROUND', (0, 0), (-1, -1), colors.lightgrey),
-                    ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
-                    ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 12),
-                    ('BOTTOMPADDING', (0, 0), (-1, -1), 12),
-                    ('GRID', (0, 0), (-1, -1), 1, colors.black)
-                ]))
-                
-                story.append(summary_table)
-                story.append(Spacer(1, 0.3*inch))
-                
-                # Findings
-                story.append(Paragraph("<b>Security Findings</b>", styles['Heading2']))
-                story.append(Spacer(1, 0.1*inch))
-                
-                for finding in self.current_result.get('findings', [])[:10]:
-                    finding_text = f"<b>{finding['title']}</b> [{finding['severity']}]<br/>{finding['description']}"
-                    story.append(Paragraph(finding_text, styles['Normal']))
-                    story.append(Spacer(1, 0.1*inch))
-                
-                doc.build(story)
-                
-                from components.toast import show_toast
-                show_toast(self, f"PDF saved: {file_path}")
-                
-            except ImportError:
-                from components.toast import show_toast
-                show_toast(self, "PDF export requires reportlab. Install: pip install reportlab")
+                if success:
+                    from components.toast import show_toast
+                    show_toast(self, f"PDF report saved: {file_path}")
+                else:
+                    from components.toast import show_toast
+                    show_toast(self, "Failed to generate PDF report")
             except Exception as e:
                 from components.toast import show_toast
                 show_toast(self, f"Export failed: {str(e)}")

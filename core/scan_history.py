@@ -70,7 +70,8 @@ class ScanHistory:
             return {
                 "total_scans": 0,
                 "last_scan": "Never",
-                "avg_score": 0
+                "avg_score": 0,
+                "is_first_launch": True
             }
         
         last_entry = history[-1]
@@ -85,5 +86,6 @@ class ScanHistory:
         return {
             "total_scans": len(history),
             "last_scan": last_scan,
-            "avg_score": int(avg_score)
+            "avg_score": int(avg_score),
+            "is_first_launch": False
         }

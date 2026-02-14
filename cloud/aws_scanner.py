@@ -58,6 +58,14 @@ class AWSScanner:
         findings.extend(self._check_overpermissive_iam())
         findings.extend(self._check_cloudtrail())
         
+        # Enhanced security checks
+        from cloud.enhanced_scanner import EnhancedMisconfigurationScanner
+        findings.extend(EnhancedMisconfigurationScanner.scan_aws_enhanced(self.session))
+        
+        # Advanced IAM analysis
+        from cloud.iam_analyzer import AdvancedIAMAnalyzer
+        findings.extend(AdvancedIAMAnalyzer.scan_iam_advanced(self.session))
+        
         return findings
         
     def _check_public_s3_buckets(self) -> List[Dict[str, str]]:

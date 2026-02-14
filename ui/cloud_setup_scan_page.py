@@ -1,5 +1,5 @@
 """Cloud setup and scan execution page (merged credentials + scan)."""
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QTabWidget, QTextEdit, QProgressBar, QLabel, QHBoxLayout
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QTabWidget, QTextEdit, QProgressBar, QLabel, QHBoxLayout, QDialog
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QTextCursor
 import logging
@@ -23,13 +23,16 @@ class ScanWorker(QThread):
     def __init__(self, credentials):
         super().__init__()
         self.credentials = credentials
+        self.start_time = None
     
     def log_step(self, message: str, delay: float = 0.4):
-        """Emit log message with realistic delay."""
+        """Emit log message with elapsed time."""
         import time
-        from datetime import datetime
-        timestamp = datetime.now().strftime("%H:%M:%S")
-        self.log_signal.emit(f"[{timestamp}] {message}")
+        if self.start_time is None:
+            self.start_time = time.time()
+        
+        elapsed = int(time.time() - self.start_time)
+        self.log_signal.emit(f"[+{elapsed}s] {message}")
         time.sleep(delay)
     
     def validate_aws(self, creds: dict) -> bool:
@@ -209,105 +212,100 @@ class CloudSetupScanPage(QWidget):
         self.setup_ui()
     
     def setup_ui(self):
-        """Setup UI."""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(config.SPACING_LG, config.SPACING_LG, config.SPACING_LG, config.SPACING_LG)
-        layout.setSpacing(config.SPACING_LG)
+        """Setup UI with wizard-style interface."""
+        from PySide6.QtWidgets import QScrollArea, QFrame
         
-        header = SectionHeader("Cloud Setup & Scan")
-        layout.addWidget(header)
+        # Main scroll area
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet(f"background-color: {config.COLOR_BACKGROUND};")
+        
+        container = QWidget()
+        scroll.setWidget(container)
+        
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.addWidget(scroll)
+        
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(config.SPACING_XXL, config.SPACING_XXL, config.SPACING_XXL, config.SPACING_XXL)
+        layout.setSpacing(config.SPACING_XXL)
+        
+        # Wizard header
+        wizard_header = QLabel("Connect Your Cloud Account")
+        wizard_header.setStyleSheet(f"""
+            color: {config.COLOR_TEXT};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_TITLE}pt;
+            font-weight: 600;
+        """)
+        layout.addWidget(wizard_header)
+        
+        wizard_subtitle = QLabel("Choose a cloud provider and enter your credentials to begin security scanning")
+        wizard_subtitle.setStyleSheet(f"""
+            color: {config.COLOR_TEXT_DIM};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_NORMAL}pt;
+        """)
+        layout.addWidget(wizard_subtitle)
+        
+        # Credentials card
+        creds_card = QWidget()
+        creds_card.setStyleSheet(f"""
+            QWidget {{
+                background-color: {config.COLOR_CARD};
+                border: 1px solid {config.COLOR_BORDER};
+                border-radius: {config.CARD_BORDER_RADIUS}px;
+            }}
+        """)
+        creds_layout = QVBoxLayout(creds_card)
+        creds_layout.setContentsMargins(config.SPACING_LG, config.SPACING_LG, config.SPACING_LG, config.SPACING_LG)
+        creds_layout.setSpacing(config.SPACING_MD)
         
         # Credentials tabs
         tabs = QTabWidget()
         tabs.setStyleSheet(f"""
             QTabWidget::pane {{
                 border: 1px solid {config.COLOR_BORDER};
-                background-color: {config.COLOR_CARD};
+                background-color: transparent;
                 border-radius: 4px;
             }}
             QTabBar::tab {{
                 background-color: {config.COLOR_BACKGROUND};
                 color: {config.COLOR_TEXT};
                 border: 1px solid {config.COLOR_BORDER};
-                padding: {config.SPACING_SM}px {config.SPACING_MD}px;
+                padding: {config.SPACING_MD}px {config.SPACING_LG}px;
                 font-family: {config.FONT_FAMILY};
                 font-size: {config.FONT_SIZE_NORMAL}pt;
+                margin-right: {config.SPACING_SM}px;
             }}
             QTabBar::tab:selected {{
-                background-color: {config.COLOR_CARD};
-                color: {config.COLOR_PRIMARY};
-                border-bottom: 2px solid {config.COLOR_PRIMARY};
-            }}
-        """)
-        
-        tabs.addTab(self.create_aws_tab(), "AWS")
-        tabs.addTab(self.create_azure_tab(), "Azure")
-        tabs.addTab(self.create_gcp_tab(), "GCP")
-        
-        layout.addWidget(tabs)
-        
-        # Scan controls
-        controls_layout = QHBoxLayout()
-        
-        self.scan_btn = GlowButton("▶ Start Cloud Scan")
-        self.scan_btn.clicked.connect(self.start_scan)
-        controls_layout.addWidget(self.scan_btn)
-        
-        self.connection_status = QLabel("Ready to scan")
-        self.connection_status.setStyleSheet(f"""
-            color: {config.COLOR_TEXT}88;
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-        """)
-        controls_layout.addWidget(self.connection_status)
-        controls_layout.addStretch()
-        
-        layout.addLayout(controls_layout)
-        
-        # Progress section
-        self.progress_label = QLabel("Ready to scan")
-        self.progress_label.setStyleSheet(f"""
-            color: {config.COLOR_PRIMARY};
-            font-family: {config.FONT_FAMILY};
-            font-size: {config.FONT_SIZE_NORMAL}pt;
-            font-weight: bold;
-        """)
-        layout.addWidget(self.progress_label)
-        
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setStyleSheet(f"""
-            QProgressBar {{
-                border: 1px solid {config.COLOR_BORDER};
-                border-radius: 4px;
-                background-color: {config.COLOR_BACKGROUND};
-                text-align: center;
-                color: {config.COLOR_TEXT};
-                font-family: {config.FONT_FAMILY};
-                height: 24px;
-            }}
-            QProgressBar::chunk {{
                 background-color: {config.COLOR_PRIMARY};
-                border-radius: 3px;
+                color: {config.COLOR_BACKGROUND};
+                border-bottom: none;
+                font-weight: 600;
+            }}
+            QTabBar::tab:hover {{
+                background-color: {config.COLOR_PRIMARY}88;
             }}
         """)
-        self.progress_bar.setValue(0)
-        layout.addWidget(self.progress_bar)
         
-        # Terminal
-        self.terminal = QTextEdit()
-        self.terminal.setReadOnly(True)
-        self.terminal.setStyleSheet(f"""
-            QTextEdit {{
-                background-color: {config.COLOR_BACKGROUND};
-                color: {config.COLOR_PRIMARY};
-                border: 1px solid {config.COLOR_BORDER};
-                border-radius: 4px;
-                padding: {config.SPACING_SM}px;
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-            }}
-        """)
-        layout.addWidget(self.terminal)
+        tabs.addTab(self.create_aws_tab(), "☁️ AWS")
+        tabs.addTab(self.create_azure_tab(), "☁️ Azure")
+        tabs.addTab(self.create_gcp_tab(), "☁️ GCP")
+        
+        creds_layout.addWidget(tabs)
+        layout.addWidget(creds_card)
+        
+        # Action button
+        self.scan_btn = GlowButton("🚀 Launch Security Scan")
+        self.scan_btn.setFixedHeight(52)
+        self.scan_btn.setToolTip("Start cloud security scan (Ctrl+S)")
+        self.scan_btn.clicked.connect(self.start_scan)
+        layout.addWidget(self.scan_btn)
+        
+        layout.addStretch()
     
     def create_aws_tab(self) -> QWidget:
         """Create AWS credentials tab."""
@@ -325,11 +323,7 @@ class CloudSetupScanPage(QWidget):
         layout.addWidget(self.aws_region)
         
         clear_btn = GlowButton("Clear AWS Credentials", primary=False)
-        clear_btn.clicked.connect(lambda: (
-            self.aws_access_key.clear(),
-            self.aws_secret_key.clear(),
-            self.aws_region.clear()
-        ))
+        clear_btn.clicked.connect(self.clear_aws_credentials)
         layout.addWidget(clear_btn)
         
         layout.addStretch()
@@ -352,11 +346,7 @@ class CloudSetupScanPage(QWidget):
         layout.addWidget(self.azure_client_secret)
         
         clear_btn = GlowButton("Clear Azure Credentials", primary=False)
-        clear_btn.clicked.connect(lambda: (
-            self.azure_tenant_id.clear(),
-            self.azure_client_id.clear(),
-            self.azure_client_secret.clear()
-        ))
+        clear_btn.clicked.connect(self.clear_azure_credentials)
         layout.addWidget(clear_btn)
         
         layout.addStretch()
@@ -377,15 +367,29 @@ class CloudSetupScanPage(QWidget):
         layout.addWidget(self.gcp_service_account)
         
         clear_btn = GlowButton("Clear GCP Credentials", primary=False)
-        clear_btn.clicked.connect(lambda: (
-            self.gcp_project_id.clear(),
-            self.gcp_service_account.clear()
-        ))
+        clear_btn.clicked.connect(self.clear_gcp_credentials)
         layout.addWidget(clear_btn)
         
         layout.addStretch()
         
         return widget
+    
+    def clear_aws_credentials(self):
+        """Clear AWS credential fields."""
+        self.aws_access_key.input.clear()
+        self.aws_secret_key.input.clear()
+        self.aws_region.input.clear()
+    
+    def clear_azure_credentials(self):
+        """Clear Azure credential fields."""
+        self.azure_tenant_id.input.clear()
+        self.azure_client_id.input.clear()
+        self.azure_client_secret.input.clear()
+    
+    def clear_gcp_credentials(self):
+        """Clear GCP credential fields."""
+        self.gcp_project_id.input.clear()
+        self.gcp_service_account.input.clear()
     
     def get_credentials(self) -> dict:
         """Get all configured credentials."""
@@ -407,32 +411,129 @@ class CloudSetupScanPage(QWidget):
         }
     
     def start_scan(self):
-        """Start security scan."""
+        """Start security scan with live log drawer."""
         logger.info("Starting cloud security scan...")
         self.scan_btn.setEnabled(False)
-        self.terminal.clear()
-        self.progress_bar.setValue(0)
-        self.connection_status.setText("Connecting...")
         self.scan_started.emit()
         
         credentials = self.get_credentials()
         
+        # Open right drawer with scan logs
+        main_window = self.window()
+        if hasattr(main_window, 'right_drawer'):
+            # Create log widget
+            log_widget = QWidget()
+            log_layout = QVBoxLayout(log_widget)
+            log_layout.setSpacing(config.SPACING_MD)
+            
+            # Progress bar
+            progress_bar = QProgressBar()
+            progress_bar.setRange(0, 100)
+            progress_bar.setValue(0)
+            progress_bar.setStyleSheet(f"""
+                QProgressBar {{
+                    background-color: {config.COLOR_BACKGROUND};
+                    border: 1px solid {config.COLOR_BORDER};
+                    border-radius: 4px;
+                    text-align: center;
+                    color: {config.COLOR_TEXT};
+                    font-family: {config.FONT_FAMILY};
+                    font-size: {config.FONT_SIZE_SMALL}pt;
+                    height: 24px;
+                }}
+                QProgressBar::chunk {{
+                    background-color: {config.COLOR_PRIMARY};
+                    border-radius: 3px;
+                }}
+            """)
+            log_layout.addWidget(progress_bar)
+            
+            # Status label
+            status_label = QLabel("Initializing scan...")
+            status_label.setStyleSheet(f"""
+                color: {config.COLOR_TEXT};
+                font-family: {config.FONT_FAMILY};
+                font-size: {config.FONT_SIZE_NORMAL}pt;
+                font-weight: 600;
+            """)
+            log_layout.addWidget(status_label)
+            
+            # Log output
+            log_output = QTextEdit()
+            log_output.setReadOnly(True)
+            log_output.setStyleSheet(f"""
+                QTextEdit {{
+                    background-color: {config.COLOR_BACKGROUND};
+                    color: {config.COLOR_PRIMARY};
+                    border: 1px solid {config.COLOR_BORDER};
+                    border-radius: 4px;
+                    padding: {config.SPACING_SM}px;
+                    font-family: {config.FONT_MONO};
+                    font-size: {config.FONT_SIZE_SMALL}pt;
+                }}
+            """)
+            log_layout.addWidget(log_output)
+            
+            # Store references
+            self.scan_progress_bar = progress_bar
+            self.scan_status_label = status_label
+            self.scan_log_output = log_output
+            
+            # Set drawer content
+            main_window.right_drawer.set_content(
+                "🔍 Security Scan in Progress",
+                "",
+                None,
+                None
+            )
+            
+            # Replace content with log widget
+            drawer_content = main_window.right_drawer.findChild(QWidget, "drawer_content")
+            if drawer_content:
+                layout = drawer_content.layout()
+                if layout:
+                    while layout.count() > 0:
+                        item = layout.takeAt(0)
+                        if item.widget():
+                            item.widget().deleteLater()
+                    layout.addWidget(log_widget)
+            
+            main_window.right_drawer.open_drawer()
+        
+        # Start worker
         self.worker = ScanWorker(credentials)
-        self.worker.log_signal.connect(self.append_log)
-        self.worker.progress_signal.connect(self.update_progress)
+        self.worker.log_signal.connect(self.append_scan_log)
+        self.worker.progress_signal.connect(self.update_scan_progress)
         self.worker.connection_signal.connect(self.on_cloud_connected)
         self.worker.finished_signal.connect(self.on_scan_complete)
         self.worker.start()
     
-    def append_log(self, message: str):
-        """Append message to terminal output."""
-        self.terminal.append(message)
-        self.terminal.moveCursor(QTextCursor.End)
+    def append_scan_log(self, message: str):
+        """Append log message to drawer."""
+        if hasattr(self, 'scan_log_output'):
+            self.scan_log_output.append(message)
+            self.scan_log_output.moveCursor(QTextCursor.End)
     
-    def update_progress(self, value: int, step: str):
-        """Update progress bar and label."""
-        self.progress_bar.setValue(value)
-        self.progress_label.setText(f"{step}... ({value}%)")
+    def update_scan_progress(self, value: int, status: str):
+        """Update progress bar and status."""
+        if hasattr(self, 'scan_progress_bar'):
+            self.scan_progress_bar.setValue(value)
+        if hasattr(self, 'scan_status_label'):
+            self.scan_status_label.setText(status)
+        
+        # Show results button when complete
+        if value == 100:
+            main_window = self.window()
+            if hasattr(main_window, 'right_drawer'):
+                from components.glow_button import GlowButton
+                results_btn = GlowButton("View Results →")
+                results_btn.clicked.connect(self.show_results_from_drawer)
+                
+                drawer_content = main_window.right_drawer.findChild(QWidget, "drawer_content")
+                if drawer_content:
+                    layout = drawer_content.layout()
+                    if layout:
+                        layout.addWidget(results_btn)
     
     def on_cloud_connected(self, cloud_name: str, success: bool):
         """Handle cloud connection event."""
@@ -447,16 +548,48 @@ class CloudSetupScanPage(QWidget):
     def on_scan_complete(self, result: dict):
         """Handle scan completion."""
         self.scan_btn.setEnabled(True)
-        self.progress_label.setText("Scan complete!")
         
         if not result:
             from components.toast import show_toast
             show_toast(self, "No valid cloud credentials found")
-            self.connection_status.setText("No valid credentials")
             return
         
-        self.connection_status.setText("Scan completed")
+        # Store result for later use
+        self.last_scan_result = result
+        
+        # Emit scan completed signal
         self.scan_completed.emit(result)
         
         findings_count = len(result.get('findings', []))
         logger.info(f"Scan completed with {findings_count} findings")
+    
+    def show_results_from_drawer(self):
+        """Show results summary modal from drawer."""
+        main_window = self.window()
+        if hasattr(main_window, 'right_drawer'):
+            main_window.right_drawer.close_drawer()
+        
+        self.show_results_summary()
+    
+    def show_results_summary(self):
+        """Show results summary modal after scan modal closes."""
+        if not hasattr(self, 'last_scan_result') or not self.last_scan_result:
+            return
+        
+        from components.results_summary_modal import ResultsSummaryModal
+        
+        # Show results summary modal
+        summary_modal = ResultsSummaryModal(self.last_scan_result, self)
+        summary_modal.view_attacks_clicked.connect(lambda: self.navigate_to_results('attacks'))
+        summary_modal.view_findings_clicked.connect(lambda: self.navigate_to_results('findings'))
+        summary_modal.exec()
+    
+    def navigate_to_results(self, page: str):
+        """Navigate to results page."""
+        # Get main window through widget hierarchy
+        main_window = self.window()
+        if hasattr(main_window, 'navigate_to'):
+            if page == 'attacks':
+                main_window.navigate_to(3)  # Attack paths page (index 3 with Asset Inventory)
+            elif page == 'findings':
+                main_window.navigate_to(4)  # Findings page (index 4 with Asset Inventory)

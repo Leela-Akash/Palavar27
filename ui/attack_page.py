@@ -17,10 +17,67 @@ class AttackPage(QWidget):
         self.setup_ui()
     
     def setup_ui(self):
-        """Setup attack page UI."""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(config.SPACING_LG, config.SPACING_LG, config.SPACING_LG, config.SPACING_LG)
-        layout.setSpacing(config.SPACING_LG)
+        """Setup attack page UI with empty state support."""
+        from PySide6.QtWidgets import QFrame
+        
+        # Main scroll area
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet(f"background-color: {config.COLOR_BACKGROUND};")
+        
+        container = QWidget()
+        scroll.setWidget(container)
+        
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.addWidget(scroll)
+        
+        self.content_layout = QVBoxLayout(container)
+        self.content_layout.setContentsMargins(config.SPACING_XXL, config.SPACING_XXL, config.SPACING_XXL, config.SPACING_XXL)
+        self.content_layout.setSpacing(config.SPACING_XXL)
+        
+        # Show empty state initially
+        self.show_empty_state()
+    
+    def update_attacks(self, attacks: list):
+        """Update attack simulations display."""
+        self.attacks = attacks
+        
+        if not self.attacks:
+            self.show_empty_state()
+        else:
+            self.show_attacks()
+    
+    def show_empty_state(self):
+        """Show empty state when no attacks exist."""
+        from components.empty_state import EmptyState
+        
+        # Clear layout
+        while self.content_layout.count():
+            item = self.content_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        
+        empty = EmptyState(
+            "⚔️",
+            "No Attack Paths Yet",
+            "Attack paths show how attackers could exploit your cloud misconfigurations.\n\nRun a security scan to generate attack simulations.",
+            "🚀 Launch Security Scan"
+        )
+        empty.action_clicked.connect(self.navigate_to_cloud_setup)
+        
+        self.content_layout.addStretch()
+        self.content_layout.addWidget(empty)
+        self.content_layout.addStretch()
+    
+    def show_attacks(self):
+        """Show attacks list."""
+        # Clear layout
+        while self.content_layout.count():
+            item = self.content_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
         
         # Header with navigation button
         header_layout = QHBoxLayout()
@@ -28,87 +85,38 @@ class AttackPage(QWidget):
         header_layout.addWidget(header)
         header_layout.addStretch()
         
-        self.view_report_btn = GlowButton("View Full Report →")
-        self.view_report_btn.clicked.connect(self.navigate_to_reports)
-        header_layout.addWidget(self.view_report_btn)
+        view_report_btn = GlowButton("View Full Report →")
+        view_report_btn.clicked.connect(self.navigate_to_reports)
+        header_layout.addWidget(view_report_btn)
         
-        layout.addLayout(header_layout)
+        self.content_layout.addLayout(header_layout)
         
-        # Scroll area for attacks
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("""
-            QScrollArea {
-                border: none;
-                background-color: transparent;
-            }
-        """)
-        
-        self.attacks_container = QWidget()
-        self.attacks_layout = QVBoxLayout(self.attacks_container)
-        self.attacks_layout.setSpacing(config.SPACING_LG)
-        self.attacks_layout.setContentsMargins(0, 0, 0, 0)
-        
-        self.empty_label = QLabel("No attack simulations yet. Run a scan to generate attack paths.")
-        self.empty_label.setStyleSheet(f"""
-            color: {config.COLOR_TEXT}88;
+        # Summary
+        summary_label = QLabel(f"Generated {len(self.attacks)} potential attack paths based on discovered vulnerabilities.")
+        summary_label.setWordWrap(True)
+        summary_label.setStyleSheet(f"""
+            color: {config.COLOR_TEXT};
             font-family: {config.FONT_FAMILY};
             font-size: {config.FONT_SIZE_NORMAL}pt;
-            font-style: italic;
+            padding: {config.SPACING_MD}px;
+            background-color: {config.COLOR_CARD};
+            border-left: 3px solid {config.COLOR_ACCENT};
+            border-radius: 4px;
         """)
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.attacks_layout.addWidget(self.empty_label)
+        self.content_layout.addWidget(summary_label)
         
-        self.attacks_layout.addStretch()
+        # Attack cards
+        for attack in self.attacks:
+            card = self.create_attack_card(attack)
+            self.content_layout.addWidget(card)
         
-        scroll.setWidget(self.attacks_container)
-        layout.addWidget(scroll)
-    
-    def update_attacks(self, attacks: list):
-        """Update attack simulations display."""
-        self.attacks = attacks
-        
-        # Clear existing widgets
-        while self.attacks_layout.count() > 0:
-            item = self.attacks_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-        
-        if not self.attacks:
-            self.empty_label = QLabel("No attack simulations yet. Run a scan to generate attack paths.")
-            self.empty_label.setStyleSheet(f"""
-                color: {config.COLOR_TEXT}88;
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-                font-style: italic;
-            """)
-            self.empty_label.setAlignment(Qt.AlignCenter)
-            self.attacks_layout.addWidget(self.empty_label)
-        else:
-            # Add summary
-            summary_label = QLabel(f"Generated {len(self.attacks)} potential attack paths based on discovered vulnerabilities.")
-            summary_label.setWordWrap(True)
-            summary_label.setStyleSheet(f"""
-                color: {config.COLOR_TEXT};
-                font-family: {config.FONT_FAMILY};
-                font-size: {config.FONT_SIZE_NORMAL}pt;
-                padding: {config.SPACING_MD}px;
-                background-color: {config.COLOR_CARD};
-                border-left: 3px solid {config.COLOR_ACCENT};
-                border-radius: 4px;
-            """)
-            self.attacks_layout.addWidget(summary_label)
-            
-            # Add attack cards
-            for attack in self.attacks:
-                card = self.create_attack_card(attack)
-                self.attacks_layout.addWidget(card)
-        
-        self.attacks_layout.addStretch()
+        self.content_layout.addStretch()
     
     def create_attack_card(self, attack: dict) -> CyberCard:
         """Create an attack simulation card."""
         card = CyberCard()
+        card.setCursor(Qt.PointingHandCursor)
+        card.mousePressEvent = lambda e: self.show_attack_timeline(attack)
         
         content_layout = QVBoxLayout()
         content_layout.setSpacing(config.SPACING_SM)
@@ -174,13 +182,56 @@ class AttackPage(QWidget):
         """)
         content_layout.addWidget(impact_label)
         
+        # Click hint
+        hint = QLabel("💡 Click to view MITRE ATT&CK timeline")
+        hint.setStyleSheet(f"""
+            color: {config.COLOR_PRIMARY};
+            font-family: {config.FONT_FAMILY};
+            font-size: {config.FONT_SIZE_SMALL}pt;
+            font-style: italic;
+            margin-top: {config.SPACING_SM}px;
+        """)
+        content_layout.addWidget(hint)
+        
         card.add_layout(content_layout)
         
         return card
     
-    def navigate_to_reports(self):
-        """Navigate to reports page."""
-        # Get main window and navigate
+    def show_attack_timeline(self, attack: dict):
+        """Show attack timeline in right drawer."""
+        from components.attack_timeline import AttackTimelineWidget
+        
+        main_window = self.window()
+        if hasattr(main_window, 'right_drawer'):
+            timeline = AttackTimelineWidget(attack)
+            main_window.right_drawer.set_content(
+                "Attack Path Timeline",
+                "",
+                None,
+                None
+            )
+            # Replace content with timeline widget
+            drawer_content = main_window.right_drawer.findChild(QWidget, "drawer_content")
+            if drawer_content:
+                layout = drawer_content.layout()
+                if layout:
+                    # Clear existing content
+                    while layout.count() > 0:
+                        item = layout.takeAt(0)
+                        if item.widget():
+                            item.widget().deleteLater()
+                    layout.addWidget(timeline)
+            
+            main_window.right_drawer.open_drawer()
+    
+    def navigate_to_cloud_setup(self):
+        """Navigate to cloud setup page and focus on scan."""
         main_window = self.window()
         if hasattr(main_window, 'navigate_to'):
-            main_window.navigate_to(3)
+            main_window.navigate_to(1)
+    
+    def navigate_to_reports(self):
+        """Navigate to reports page."""
+        main_window = self.window()
+        if hasattr(main_window, 'navigate_to'):
+            main_window.navigate_to(4)
